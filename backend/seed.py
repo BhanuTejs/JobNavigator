@@ -12,6 +12,7 @@ logger = logging.getLogger("jobnavigator.seed")
 
 
 DEFAULT_SETTINGS = {
+    "experience_scoring_gate": ("false", "Skip automatic scoring for explicit minimum experience of 5+ years; manual Score overrides"),
     "fit_score_threshold": ("60", "Minimum fit score to trigger Telegram alert"),
     "scrape_interval_minutes": ("60", "How often the job checker runs"),
     "email_check_interval_minutes": ("30", "How often Gmail is polled"),
@@ -665,6 +666,8 @@ ACCOUNT_INDEX_STATEMENTS = [
 def run_migrations(db):
     """Run ALTER TABLE migrations for columns that create_all() won't add to existing tables."""
     migrations = [
+        "ALTER TABLE jobs ADD COLUMN IF NOT EXISTS experience_min INTEGER",
+        "ALTER TABLE jobs ADD COLUMN IF NOT EXISTS experience_max INTEGER",
         "ALTER TABLE companies ADD COLUMN IF NOT EXISTS h1b_slug VARCHAR",
         "ALTER TABLE searches ADD COLUMN IF NOT EXISTS company_exclude JSONB DEFAULT '[]'",
         "ALTER TABLE searches ADD COLUMN IF NOT EXISTS max_pages INTEGER DEFAULT 50",

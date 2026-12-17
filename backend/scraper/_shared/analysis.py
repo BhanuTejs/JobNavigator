@@ -4,6 +4,7 @@ from backend.analyzer.h1b_checker import check_job_h1b, prefetch_company_h1b
 from backend.analyzer.salary_extractor import apply_salary_to_job
 from backend.analyzer.work_arrangement import apply_arrangement_to_job
 from backend.analyzer.location import apply_location_to_job
+from backend.analyzer.experience_extractor import apply_experience_to_job
 
 logger = logging.getLogger("jobnavigator.scraper.analysis")
 
@@ -59,5 +60,13 @@ async def analyze_inline(job, db=None, h1b_median=None, arrangement=None) -> Non
     except Exception as e:
         logger.warning(
             "analyze_inline: location parsing failed for %s: %s",
+            getattr(job, "id", "?"), e,
+        )
+
+    try:
+        apply_experience_to_job(job)
+    except Exception as e:
+        logger.warning(
+            "analyze_inline: experience extraction failed for %s: %s",
             getattr(job, "id", "?"), e,
         )

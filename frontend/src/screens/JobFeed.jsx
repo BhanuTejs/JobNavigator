@@ -1,3 +1,4 @@
+import { experienceLabel, experienceThreshold } from '../experience'
 import React, { useState, useEffect, useLayoutEffect, useCallback, useRef, useMemo } from 'react'
 import { useSearchParams, useNavigate } from 'react-router-dom'
 import api from '../api'
@@ -110,7 +111,8 @@ const everyText = (min) => {
   if (!h) return part(r, 'minute')
   return r ? `${part(h, 'hour')} ${part(r, 'minute')}` : part(h, 'hour')
 }
-const DEFAULTS = { status: ['new'], company: [], source: [], h1b_verdict: [], location: [], arrangement: [], link_kind: [], open_state: [], min_score: '', min_salary: '', max_salary: '' }
+
+const DEFAULTS = { status: ['new'], company: [], source: [], h1b_verdict: [], location: [], arrangement: [], link_kind: [], open_state: [], min_experience: '', max_experience: '', include_unknown_experience: true, unknown_experience_only: false, min_score: '', min_salary: '', max_salary: '' }
 
 // small dropdown shell (trigger pill + panel + backdrop). Flips to right-align
 // when the panel would overflow the viewport's right edge.
@@ -331,6 +333,10 @@ export default function V2JobFeed() {
     if (filters.link_kind.length) p.link_kind = linkKindParam(filters.link_kind)
     if (filters.open_state.length === 1) p.open_state = filters.open_state[0]   // both = no filter
     if (filters.min_score !== '') p.min_score = filters.min_score
+    if (filters.min_experience !== '') p.min_experience = filters.min_experience
+    if (filters.max_experience !== '') p.max_experience = filters.max_experience
+    p.include_unknown_experience = filters.include_unknown_experience
+    p.unknown_experience_only = filters.unknown_experience_only
     if (filters.min_salary) p.min_salary = Number(filters.min_salary) * 1000
     if (filters.max_salary) p.max_salary = Number(filters.max_salary) * 1000
     if (dSearch) p.title_search = dSearch
@@ -364,7 +370,7 @@ export default function V2JobFeed() {
   const { ready: facetsReady } = useSettled([
     loadFacets,
     () => api.get('/resumes?is_base=true').then(({ data }) => { setResumes(data || []); setResumesLoaded(true) }).catch(() => { /* silent: only names the résumés in the score modal; scoring reports its own failures */ }),
-    () => api.get('/jobs/feed-stats').then(({ data }) => setStats(data)).catch(() => { /* silent: the header counters; refreshStats re-runs them after every action */ }),
+    () => api.get('/jobs/feed-stats', { params: facetParamsRef.current }).then(({ data }) => setStats(data)).catch(() => { /* silent: the header counters; refreshStats re-runs them after every action */ }),
   ])
   // One trailing timer shared by both callers (a filter change and a triage refresh),
   // so a burst of j/s/x costs one recount rather than one per row.
@@ -379,10 +385,11 @@ export default function V2JobFeed() {
   useEffect(() => {
     if (facetsFirst.current) { facetsFirst.current = false; return }
     reloadFacets()
+    api.get('/jobs/feed-stats', { params: facetParamsRef.current }).then(({ data }) => setStats(data)).catch(() => {})
   }, [facetKey, reloadFacets])
   // Triage moves rows between statuses, so the menus are restated alongside the counters.
   // every feed action ends here, so the rail's Jobs count follows saves, skips, applies and ignores too
-  const refreshStats = useCallback(() => { reloadFacets(); window.dispatchEvent(new CustomEvent('jn:counts-changed')); api.get('/jobs/feed-stats').then(({ data }) => setStats(data)).catch(() => { /* silent: the header counters; re-fetched after every action anyway */ }) }, [reloadFacets])
+  const refreshStats = useCallback(() => { reloadFacets(); window.dispatchEvent(new CustomEvent('jn:counts-changed')); api.get('/jobs/feed-stats', { params: facetParamsRef.current }).then(({ data }) => setStats(data)).catch(() => { /* silent: the header counters; re-fetched after every action anyway */ }) }, [reloadFacets])
 
   // Warm start: header counters and facet lists paint from cache, then reconcile (rail's .15s fade)
   // once facets and the first page of jobs have both answered.
@@ -736,7 +743,7 @@ export default function V2JobFeed() {
   const openRescoreBulk = useCallback(async () => {
     loadRescoreOpts()
     try {
-      const { data } = await api.get('/jobs/unscored-ids')
+      const { data } = await api.get('/jobs/unscored-ids', { params: facetParamsRef.current })
       const ids = data.ids || []
       if (!ids.length) return
       setRescoreJob({ verb: 'Score', title: `${ids.length} unscored job${ids.length === 1 ? '' : 's'}`, company: '', jobs: ids.map((id) => ({ id })) })
@@ -1093,7 +1100,7 @@ export default function V2JobFeed() {
   // T7-08: no job in any status under the other (default, empty) filters = never scraped into
   const neverScraped = facetsOk && !dSearch && !searchId
     && ['company', 'source', 'h1b_verdict', 'location', 'arrangement', 'link_kind', 'open_state'].every((k) => !(filters[k] || []).length)
-    && filters.min_score === '' && !filters.min_salary && !filters.max_salary
+    && filters.min_experience === '' && filters.max_experience === '' && filters.include_unknown_experience && !filters.unknown_experience_only && filters.min_score === '' && !filters.min_salary && !filters.max_salary
     && Object.values(statusCounts).reduce((a, n) => a + (Number(n) || 0), 0) === 0
 
   return (
@@ -1191,6 +1198,16 @@ export default function V2JobFeed() {
         {/* whether the job reaches the employer's own site (linkKinds.js) */}
         <Drop label={`Link${filters.link_kind.length ? ` · ${filters.link_kind.length}` : ''}`} active={filters.link_kind.length > 0} onClear={() => setF({ link_kind: [] })} open={menu === 'link'} onToggle={() => setMenu(menu === 'link' ? null : 'link')} width={196}>
           {LINK_KINDS.map((k) => <Check key={k.key} on={filters.link_kind.includes(k.key)} label={k.label} count={k.kinds.reduce((n, kind) => n + (linkKindCounts[kind] ?? 0), 0)} onClick={() => togF('link_kind', k.key)} />)}
+        </Drop>
+        <Drop inset label="Experience" active={filters.min_experience !== '' || filters.max_experience !== '' || !filters.include_unknown_experience || filters.unknown_experience_only} onClear={() => setF({ min_experience: '', max_experience: '', include_unknown_experience: true, unknown_experience_only: false })} open={menu === 'experience'} onToggle={() => setMenu(menu === 'experience' ? null : 'experience')} width={288}>
+          {[[0, 2, '0–2 years · high priority'], [3, 3, '3 years · consider'], [4, 4, '4 years · manual review'], [5, 40, '5+ years']].map(([low, high, label]) => <MenuItem key={low} onClick={() => setF({ min_experience: String(low), max_experience: String(high), unknown_experience_only: false })}>{label}</MenuItem>)}
+          <div style={{ display: 'flex', gap: 8, margin: '8px 0' }}>
+            <Input type="number" min={0} max={40} step={1} style={{ width: '50%', minWidth: 0 }} ariaLabel="Minimum required years" placeholder="Min years" value={filters.min_experience} onChange={(v) => setF(experienceThreshold(filters, 'min_experience', v))} />
+            <Input type="number" min={0} max={40} step={1} style={{ width: '50%', minWidth: 0 }} ariaLabel="Maximum required years" placeholder="Max years" value={filters.max_experience} onChange={(v) => setF(experienceThreshold(filters, 'max_experience', v))} />
+          </div>
+          <Check on={filters.include_unknown_experience} label="Include unknown / ambiguous" onClick={() => setF({ include_unknown_experience: !filters.include_unknown_experience })} />
+          <Check on={filters.unknown_experience_only} label="Unknown / ambiguous only" onClick={() => setF({ unknown_experience_only: !filters.unknown_experience_only })} />
+          <Helper size="xs" style={{ marginTop: 8 }}>Filters use the minimum required years. Unknown stays available for review.</Helper>
         </Drop>
         <Drop inset label={filters.min_score !== '' ? `Score ≥ ${filters.min_score}` : 'Score ≥'} active={filters.min_score !== ''} onClear={() => setF({ min_score: '' })} open={menu === 'score'} onToggle={() => setMenu(menu === 'score' ? null : 'score')} width={234}>
           <div style={{ display: 'flex', gap: 6, marginBottom: 8 }}>
@@ -1316,7 +1333,7 @@ export default function V2JobFeed() {
               // ui: keep — the "Try again" link runs inline inside a 13px sentence; Link's 11.5/500 would break the run
               : loadError ? <div style={{ padding: 40, textAlign: 'center', color: 'var(--muted)', fontSize: 13 }}>Couldn't load jobs · <span onClick={fetchJobs} style={{ color: 'var(--accent)', cursor: 'pointer' }}>Try again</span></div>
               : jobs.length === 0 ? (
-                  (!filters.status.length && !filters.company.length && !filters.source.length && !filters.h1b_verdict.length && !filters.link_kind.length && filters.min_score === '' && !filters.min_salary && !dSearch && !searchId)
+                  (!filters.status.length && !filters.company.length && !filters.source.length && !filters.h1b_verdict.length && !filters.link_kind.length && filters.min_experience === '' && filters.max_experience === '' && filters.include_unknown_experience && !filters.unknown_experience_only && filters.min_score === '' && !filters.min_salary && !dSearch && !searchId)
                     ? <div style={{ padding: '48px 40px', textAlign: 'center', color: 'var(--muted)', fontSize: 13, lineHeight: '20px' }}>   {/* first-run / nothing open */}
                         <Heading style={{ display: 'block', marginBottom: 6 }}>No open roles yet</Heading>
                         Jobs come from <a href="/searches" onClick={(e) => { e.preventDefault(); navigate('/searches') }}>Searches</a> and <a href="/companies" onClick={(e) => { e.preventDefault(); navigate('/companies') }}>Companies</a>. Activate one, or change the Status filter to include skipped and applied jobs.
@@ -1402,6 +1419,7 @@ export default function V2JobFeed() {
                         {/* one line, never wrapped: salary · arrangement · H-1B · age; the verdict shrinks away first
                             (it is a facet and in the detail pane), the age at the end is always whole */}
                         <div className="v2-rowink" style={{ display: 'flex', alignItems: 'center', gap: 9, fontSize: 11, lineHeight: '13px', fontWeight: 450, minWidth: 0, marginTop: 2, whiteSpace: 'nowrap', overflow: 'hidden' }}>
+                          <span title={experienceLabel(j)} style={{ color: 'var(--text-2)', whiteSpace: 'nowrap', maxWidth: 145, overflow: 'hidden', textOverflow: 'ellipsis', flexShrink: 1 }}>{experienceLabel(j)}</span><span style={{ color: 'var(--line)' }}>·</span>
                           {fmtSalary(j.salary_min, j.salary_max) && <><span style={{ flex: '0 1 auto', minWidth: 0, maxWidth: 170, fontFamily: 'var(--numeral-face)', color: 'var(--text-2)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{fmtSalary(j.salary_min, j.salary_max)}</span><span style={{ color: 'var(--line)' }}>·</span></>}
                           {arrangementsOf(j).map(([key, label, colour]) => (
                             <React.Fragment key={key}>
@@ -1488,7 +1506,7 @@ export default function V2JobFeed() {
                     <h2 title={d.title} style={{ margin: 0, fontFamily: 'var(--serif)', fontSize: headOpen ? 26 : 17, fontWeight: 400, letterSpacing: '-.025em', lineHeight: headOpen ? '30px' : '20px', display: '-webkit-box', WebkitLineClamp: headOpen ? 2 : 1, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>{d.title}</h2>
                     {headOpen ? (
                       <div style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: 13, lineHeight: '20px', color: 'var(--text-2)', flexWrap: 'wrap', rowGap: 3 }}>
-                        {[fmtSalary(d.salary_min, d.salary_max) && <span key="sal" style={{ maxWidth: 230, fontFamily: 'var(--numeral-face)', fontSize: 12.5, color: 'var(--text-2)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{fmtSalary(d.salary_min, d.salary_max)}</span>,
+                        {[<span key="exp" style={{ fontSize: 12.5, color: 'var(--text-2)' }}>{experienceLabel(d)}</span>, fmtSalary(d.salary_min, d.salary_max) && <span key="sal" style={{ maxWidth: 230, fontFamily: 'var(--numeral-face)', fontSize: 12.5, color: 'var(--text-2)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{fmtSalary(d.salary_min, d.salary_max)}</span>,
                           d.location && <span key="loc" style={{ maxWidth: 270, color: 'var(--text-2)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{d.location}</span>,
                           visaText && <span key="visa" title={visaTitle} style={{ color: visaCol }}>{visaText}</span>,
                           // where else this posting was found; each copy opens its own listing
@@ -1504,7 +1522,7 @@ export default function V2JobFeed() {
                           d.copy_of && <span key="copy" style={{ whiteSpace: 'nowrap' }}><Link onClick={() => setSearchParams((p) => { p.set('job', d.copy_of.id); return p })} title="Open the original posting" style={{ fontSize: 'inherit', lineHeight: 'inherit' }}>{d.copy_kind === 'city' ? `Same role in ${d.copy_of.location || 'another city'}` : d.copy_kind === 'repost' ? 'Reposted: see the earlier posting' : 'Copy of a posting in your feed'} ↗</Link></span>,
                         ].filter(Boolean).flatMap((el, i) => i ? [<span key={`sep${i}`} style={{ color: 'var(--line)' }}>|</span>, el] : [el])}
                       </div>
-                    ) : <Helper style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{[d.company, fmtSalary(d.salary_min, d.salary_max), d.location, visaText, srcLabel(d.source, apifyBoards), timeAgo(d.discovered_at)].filter(Boolean).join(' · ')}</Helper>}
+                    ) : <Helper style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{[d.company, experienceLabel(d), fmtSalary(d.salary_min, d.salary_max), d.location, visaText, srcLabel(d.source, apifyBoards), timeAgo(d.discovered_at)].filter(Boolean).join(' · ')}</Helper>}
                   </div>
                   {/* actions */}
                   <div style={{ flex: '0 0 auto', marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 8 }}>

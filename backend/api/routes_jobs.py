@@ -117,6 +117,10 @@ def list_jobs(
     source: Optional[str] = None,
     saved: Optional[bool] = None,
     title_search: Optional[str] = None,
+    min_experience: Annotated[Optional[int], Query(ge=0, le=40)] = None,
+    max_experience: Annotated[Optional[int], Query(ge=0, le=40)] = None,
+    include_unknown_experience: bool = True,
+    unknown_experience_only: bool = False,
     min_salary: Optional[int] = None,
     max_salary: Optional[int] = None,
     sort_by: Optional[str] = Query("date", pattern="^(date|score|salary|company)$"),
@@ -183,6 +187,7 @@ def list_jobs(
     if needs_account is not None:
         q = q.filter(Job.needs_account.is_(needs_account))
 
+    q = _experience_filter(q, min_experience, max_experience, include_unknown_experience, unknown_experience_only)
     total = q.count()
 
     if sort_by == "score":
@@ -351,11 +356,30 @@ def _link_kind_clause(link_kind):
     return Job.link_kind.in_(vals) if vals else None
 
 
+def _experience_filter(q, min_experience=None, max_experience=None,
+                       include_unknown_experience=True, unknown_experience_only=False):
+    if min_experience is not None and max_experience is not None and min_experience > max_experience:
+        raise HTTPException(status_code=422, detail="Minimum experience exceeds maximum")
+    if unknown_experience_only:
+        return q.filter(Job.experience_min.is_(None))
+    from sqlalchemy import and_
+    clauses = [Job.experience_min.isnot(None)]
+    if min_experience is not None:
+        clauses.append(Job.experience_min >= min_experience)
+    if max_experience is not None:
+        clauses.append(Job.experience_min <= max_experience)
+    known = and_(*clauses)
+    return q.filter(or_(known, Job.experience_min.is_(None)) if include_unknown_experience else known)
+
+
 def _apply_common_filters(q, status=None, company=None, source=None, h1b_verdict=None,
                           min_score=None, saved=None, title_search=None, remote=None,
                           min_salary=None, max_salary=None, search_id=None,
-                          location=None, arrangement=None, link_kind=None, open_state=None):
+                          location=None, arrangement=None, link_kind=None, open_state=None,
+                          min_experience=None, max_experience=None, include_unknown_experience=True,
+                          unknown_experience_only=False):
     """Apply shared filter logic for job list and filter-list endpoints."""
+    q = _experience_filter(q, min_experience, max_experience, include_unknown_experience, unknown_experience_only)
     clause = _link_kind_clause(link_kind)
     if clause is not None:
         q = q.filter(clause)
@@ -406,20 +430,33 @@ def _unscored_filter():
 
 
 @router.get("/feed-stats")
-def feed_stats(db: Session = Depends(get_db)):
+def feed_stats(
+    min_experience: Annotated[Optional[int], Query(ge=0, le=40)] = None,
+    max_experience: Annotated[Optional[int], Query(ge=0, le=40)] = None,
+    include_unknown_experience: bool = True,
+    unknown_experience_only: bool = False,
+    db: Session = Depends(get_db)):
     """Global counts for the v2 feed header — arrived today + not-yet-scored — since the paged /jobs response only sees the current page."""
     from datetime import datetime, timezone
     start = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
-    arrived_today = db.query(func.count(Job.id)).filter(Job.discovered_at >= start).scalar() or 0
-    unscored = db.query(func.count(Job.id)).filter(*_unscored_filter()).scalar() or 0
+    q = db.query(func.count(Job.id))
+    q = _experience_filter(q, min_experience, max_experience, include_unknown_experience, unknown_experience_only)
+    arrived_today = q.filter(Job.discovered_at >= start).scalar() or 0
+    unscored = q.filter(*_unscored_filter()).scalar() or 0
     return {"arrived_today": int(arrived_today), "unscored": int(unscored)}
 
 
 @router.get("/unscored-ids")
-def unscored_ids(limit: Annotated[int, Query(ge=0, le=10000)] = 500, db: Session = Depends(get_db)):
+def unscored_ids(limit: Annotated[int, Query(ge=0, le=10000)] = 500,
+    min_experience: Annotated[Optional[int], Query(ge=0, le=40)] = None,
+    max_experience: Annotated[Optional[int], Query(ge=0, le=40)] = None,
+    include_unknown_experience: bool = True,
+    unknown_experience_only: bool = False,
+    db: Session = Depends(get_db)):
     """IDs of not-yet-scored new/saved jobs; the header's "Score N unscored" action scores exactly these, since they sort to the bottom by score and won't be on the feed page."""
-    rows = (db.query(Job.id).filter(*_unscored_filter())
-            .order_by(Job.discovered_at.desc()).limit(limit).all())
+    q = _experience_filter(db.query(Job.id), min_experience, max_experience,
+                           include_unknown_experience, unknown_experience_only)
+    rows = q.filter(*_unscored_filter()).order_by(Job.discovered_at.desc()).limit(limit).all()
     return {"ids": [str(r[0]) for r in rows]}
 
 
@@ -436,6 +473,10 @@ def list_job_companies(
     arrangement: Optional[str] = None,
     link_kind: Optional[str] = None,
     open_state: Optional[str] = None,
+    min_experience: Annotated[Optional[int], Query(ge=0, le=40)] = None,
+    max_experience: Annotated[Optional[int], Query(ge=0, le=40)] = None,
+    include_unknown_experience: bool = True,
+    unknown_experience_only: bool = False,
     min_salary: Optional[int] = None,
     max_salary: Optional[int] = None,
     search_id: Optional[str] = None,
@@ -450,7 +491,8 @@ def list_job_companies(
         cq = _apply_common_filters(cq, status=status, source=source, h1b_verdict=h1b_verdict,
                                    min_score=min_score, saved=saved, title_search=title_search,
                                    remote=remote, location=location, arrangement=arrangement, link_kind=link_kind, open_state=open_state, min_salary=min_salary, max_salary=max_salary,
-                                   search_id=search_id).group_by(Job.company)
+                                   search_id=search_id, min_experience=min_experience, max_experience=max_experience,
+                              include_unknown_experience=include_unknown_experience, unknown_experience_only=unknown_experience_only).group_by(Job.company)
         lookup = build_company_lookup(db)
         agg = {}
         for name, cnt in cq.all():
@@ -462,7 +504,8 @@ def list_job_companies(
     q = _apply_common_filters(q, status=status, source=source, h1b_verdict=h1b_verdict,
                               min_score=min_score, saved=saved, title_search=title_search,
                               remote=remote, location=location, arrangement=arrangement, link_kind=link_kind, open_state=open_state, min_salary=min_salary, max_salary=max_salary,
-                              search_id=search_id)
+                              search_id=search_id, min_experience=min_experience, max_experience=max_experience,
+                              include_unknown_experience=include_unknown_experience, unknown_experience_only=unknown_experience_only)
     raw_names = [r[0] for r in q.all()]
     lookup = build_company_lookup(db)
     canonical = set()
@@ -486,6 +529,10 @@ def list_job_sources(
     arrangement: Optional[str] = None,
     link_kind: Optional[str] = None,
     open_state: Optional[str] = None,
+    min_experience: Annotated[Optional[int], Query(ge=0, le=40)] = None,
+    max_experience: Annotated[Optional[int], Query(ge=0, le=40)] = None,
+    include_unknown_experience: bool = True,
+    unknown_experience_only: bool = False,
     min_salary: Optional[int] = None,
     max_salary: Optional[int] = None,
     search_id: Optional[str] = None,
@@ -498,7 +545,8 @@ def list_job_sources(
     q = _apply_common_filters(q, status=status, company=company, h1b_verdict=h1b_verdict,
                               min_score=min_score, saved=saved, title_search=title_search,
                               remote=remote, location=location, arrangement=arrangement, link_kind=link_kind, open_state=open_state, min_salary=min_salary, max_salary=max_salary,
-                              search_id=search_id)
+                              search_id=search_id, min_experience=min_experience, max_experience=max_experience,
+                              include_unknown_experience=include_unknown_experience, unknown_experience_only=unknown_experience_only)
     if counts:
         return [{"name": r[0], "count": r[1]} for r in q.group_by(Job.source).order_by(Job.source).all()]
     rows = q.order_by(Job.source).all()
@@ -519,6 +567,10 @@ def list_job_verdicts(
     arrangement: Optional[str] = None,
     link_kind: Optional[str] = None,
     open_state: Optional[str] = None,
+    min_experience: Annotated[Optional[int], Query(ge=0, le=40)] = None,
+    max_experience: Annotated[Optional[int], Query(ge=0, le=40)] = None,
+    include_unknown_experience: bool = True,
+    unknown_experience_only: bool = False,
     min_salary: Optional[int] = None,
     max_salary: Optional[int] = None,
     search_id: Optional[str] = None,
@@ -531,7 +583,8 @@ def list_job_verdicts(
     q = _apply_common_filters(q, status=status, company=company, source=source,
                               min_score=min_score, saved=saved, title_search=title_search,
                               remote=remote, location=location, arrangement=arrangement, link_kind=link_kind, open_state=open_state, min_salary=min_salary, max_salary=max_salary,
-                              search_id=search_id)
+                              search_id=search_id, min_experience=min_experience, max_experience=max_experience,
+                              include_unknown_experience=include_unknown_experience, unknown_experience_only=unknown_experience_only)
     if counts:
         return [{"name": r[0], "count": r[1]} for r in q.group_by(Job.h1b_verdict).order_by(Job.h1b_verdict).all()]
     rows = q.order_by(Job.h1b_verdict).all()
@@ -559,6 +612,10 @@ def job_facets(
     arrangement: Optional[str] = None,
     link_kind: Optional[str] = None,
     open_state: Optional[str] = None,
+    min_experience: Annotated[Optional[int], Query(ge=0, le=40)] = None,
+    max_experience: Annotated[Optional[int], Query(ge=0, le=40)] = None,
+    include_unknown_experience: bool = True,
+    unknown_experience_only: bool = False,
     min_salary: Optional[int] = None,
     max_salary: Optional[int] = None,
     search_id: Optional[str] = None,
@@ -587,7 +644,8 @@ def job_facets(
     expanded = _expand_company_filter(db, company)
     base = dict(status=status, company=expanded, source=source, h1b_verdict=h1b_verdict,
                 min_score=min_score, saved=saved, title_search=title_search, remote=remote, location=location, arrangement=arrangement, link_kind=link_kind, open_state=open_state,
-                min_salary=min_salary, max_salary=max_salary, search_id=search_id)
+                min_salary=min_salary, max_salary=max_salary, search_id=search_id, min_experience=min_experience, max_experience=max_experience,
+                              include_unknown_experience=include_unknown_experience, unknown_experience_only=unknown_experience_only)
 
     def _counts(col, drop):
         """(value, count) rows for one column with that column's own filter lifted."""
@@ -746,7 +804,16 @@ def job_facets(
         score_bands.append({"name": str(n),
                             "count": int(q.filter(Job.best_cv_score >= float(n)).scalar() or 0)})
 
+    experience_kw = dict(base, min_experience=None, max_experience=None,
+                         include_unknown_experience=True, unknown_experience_only=False)
+    experience_bands = []
+    for label, low, high in [('high_priority', 0, 2), ('consider', 3, 3), ('manual_review', 4, 4), ('five_plus', 5, 40), ('unknown', None, None)]:
+        q = _apply_common_filters(db.query(func.count(Job.id)), **experience_kw)
+        q = _experience_filter(q, low, high, False, label == 'unknown')
+        experience_bands.append({'name': label, 'count': int(q.scalar() or 0)})
+
     return {
+        "experience_bands": experience_bands,
         "companies": companies,
         "sources": sources,
         "h1b_verdicts": verdicts,
@@ -927,7 +994,7 @@ async def save_from_extension(body: dict, db: Session = Depends(get_db)):
                     "resume_names": _score_resume_names(db, job),
                     "depth": ext_search.auto_scoring_depth,
                 },
-                func_kwargs={"job_id": str(job.id), "depth": ext_search.auto_scoring_depth},
+                func_kwargs={"job_id": str(job.id), "depth": ext_search.auto_scoring_depth, "automatic": True},
             )
         except JobAlreadyRunningError:
             pass
@@ -1124,7 +1191,7 @@ async def update_job(job_id: str, updates: dict, background_tasks: BackgroundTas
                     scope_key=f"{job.id}:on-save",
                     target_job_id=job.id,
                     meta={"resume_names": _score_resume_names(db, job), "depth": on_save},
-                    func_kwargs={"job_id": str(job.id), "depth": on_save},
+                    func_kwargs={"job_id": str(job.id), "depth": on_save, "automatic": True},
                 )
             except JobAlreadyRunningError:
                 pass  # already scoring this job — the save itself still succeeds
@@ -1431,6 +1498,8 @@ def _job_to_dict(j: Job, tailored_resume_id=None, in_flight: list[str] | None = 
         "arr_remote": j.arr_remote,
         "arr_hybrid": j.arr_hybrid,
         "arr_onsite": j.arr_onsite,
+        "experience_min": j.experience_min,
+        "experience_max": j.experience_max,
         "salary_min": j.salary_min,
         "salary_max": j.salary_max,
         "salary_source": j.salary_source,

@@ -8,6 +8,7 @@ from backend.analyzer.llm_client import call_llm, llm_feature
 from backend.analyzer.llm_logger import log_llm_call
 from backend.analyzer.model_json import UNPARSEABLE_MESSAGE, parse_model_json
 from backend.models.db import SessionLocal, Job
+from backend.analyzer.experience_extractor import skip_automatic_scoring
 from backend.accounts.settings import get_setting
 from backend.scraper._shared.link_kinds import job_link
 from backend.scraper._shared.levels_jobs import is_levels_job
@@ -678,6 +679,7 @@ async def _analyze_unscored_jobs(status: str, attempted: set):
             auto_score_filter = or_(*conditions)
 
         # Per-run constants -- hoisted out of the per-job loop (were re-queried per job)
+        experience_gate = get_setting(db, "experience_scoring_gate", "false").lower() == "true"
         default_depth = get_setting(db, "scoring_default_depth") or "light"
         alert_threshold = int(get_setting(db, "fit_score_threshold", "60"))
     finally:
@@ -714,6 +716,9 @@ async def _analyze_unscored_jobs(status: str, attempted: set):
             logger.info(f"Analyzing batch of {len(unscored)} unscored jobs (total so far: {total_scored})")
 
             for job in unscored:
+                # Check even a short description before considering a live fetch.
+                if skip_automatic_scoring(job.description, experience_gate):
+                    continue
                 company = _find_company_for_job(db, job)
                 cv_texts = _get_resume_texts_for_company(db, company) if company else default_cv_texts
 
@@ -769,6 +774,9 @@ async def _analyze_unscored_jobs(status: str, attempted: set):
                     db.commit()
                 finally:
                     db.close()
+
+        to_score = [item for item in to_score
+                    if not skip_automatic_scoring(item[3], experience_gate)]
 
         # -- Phase 2 (parallel): LLM calls, no session anywhere. Concurrency is
         # capped by the scoring gate. ----------------------------------------
@@ -880,7 +888,7 @@ async def _analyze_unscored_jobs(status: str, attempted: set):
         db.close()
 
 
-async def score_single_job(job_id: str, cv_ids: list = None, depth: str = "full"):
+async def score_single_job(job_id: str, cv_ids: list = None, depth: str = "full", automatic: bool = False):
     """Re-run CV analysis for a job, optionally against specific CV IDs.
 
     Sessions are opened and closed per phase: read → (live fetch) → LLM → write.
@@ -898,6 +906,9 @@ async def score_single_job(job_id: str, cv_ids: list = None, depth: str = "full"
             logger.error(f"Job {job_id} not found")
             return "Job not found"
 
+        experience_gate = automatic and get_setting(db, "experience_scoring_gate", "false").lower() == "true"
+        if skip_automatic_scoring(job.description, experience_gate):
+            return "Automatic scoring skipped: requires 5+ years; use Score to override"
         job_title = job.title
         job_company = job.company
         job_url = job_link(job)
@@ -926,6 +937,9 @@ async def score_single_job(job_id: str, cv_ids: list = None, depth: str = "full"
     if not job_text:
         logger.warning(f"Job {job_id} has no text, skipping scoring")
         return "No job text to score"
+
+    if skip_automatic_scoring(job_text, experience_gate):
+        return "Automatic scoring skipped: requires 5+ years; use Score to override"
 
     # ── Phase 2: LLM scoring (no DB connection held) ──
     result = await score_job_sync(job_ref, cv_texts, db=None, depth=depth, preloaded_text=job_text)

@@ -2133,15 +2133,28 @@ async def llm_costs(days: int = 7, all_accounts: bool = False):
 
 
 @app.get("/api/stats", tags=["stats"], summary="Dashboard statistics")
-def get_stats():
+def get_stats(
+    min_experience: Annotated[int | None, Query(ge=0, le=40)] = None,
+    max_experience: Annotated[int | None, Query(ge=0, le=40)] = None,
+    include_unknown_experience: bool = True,
+    unknown_experience_only: bool = False,
+):
     """Aggregate counts: total jobs, new jobs, saved jobs, total applications, and application status breakdown."""
     from backend.models.db import Job, Application
     from sqlalchemy import func
     db = SessionLocal()
     try:
-        total_jobs = db.query(Job).count()
-        new_jobs = db.query(Job).filter(Job.status == "new").count()
-        saved_jobs = db.query(Job).filter(Job.status == "saved").count()
+        from backend.api.routes_jobs import _experience_filter
+        q = _experience_filter(db.query(Job), min_experience, max_experience,
+                               include_unknown_experience, unknown_experience_only)
+        total_jobs = q.count()
+        new_jobs = q.filter(Job.status == "new").count()
+        saved_jobs = q.filter(Job.status == "saved").count()
+        experience_counts = {'high_priority': 0, 'consider': 0, 'manual_review': 0, 'five_plus': 0, 'unknown': 0}
+        for years, count in q.with_entities(Job.experience_min, func.count(Job.id)).group_by(Job.experience_min):
+            band = ('unknown' if years is None else 'high_priority' if years <= 2 else
+                    'consider' if years == 3 else 'manual_review' if years == 4 else 'five_plus')
+            experience_counts[band] += count
         total_apps = db.query(Application).count()
 
         status_counts = {}
@@ -2149,6 +2162,7 @@ def get_stats():
             status_counts[status] = count
 
         return {
+            "experience_counts": experience_counts,
             "total_jobs": total_jobs,
             "new_jobs": new_jobs,
             "saved_jobs": saved_jobs,

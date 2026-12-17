@@ -1265,6 +1265,7 @@ async def _tailor_impl(base_resume_id: str, job_id: str | None, job_description_
                         "job_id": job_id,
                         "cv_ids": [tailored_id],
                         "depth": chain_depth,
+                        "automatic": True,
                     },
                 )
             except Exception as _e:

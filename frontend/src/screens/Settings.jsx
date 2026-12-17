@@ -589,6 +589,7 @@ export default function Settings() {
             info: 'Light: score and one line, low cost. Full: adds keyword coverage, requirement mapping and a written report. Each company and search can override this.' }),
         SEL('On save action', 'Score a job when you save it in the Feed, if it has no score yet.', 'on_save_action',
           [['off', "Off — don't score on save"], ['light', 'Light — score only'], ['full', 'Full — score + keywords + report']], { w: '260px', dflt: 'off' }),
+        SW('Experience scoring gate', 'Skip automatic scoring for explicit requirements of 5+ years. Unknown stays eligible; use Score to override.', 'Disabled — experience does not gate automatic scoring.', 'experience_scoring_gate', { dflt: false }),
         SW('Prompt caching', 'Sends the rubric, résumés and schema as a cached block. Repeat calls cost about 10× less.', 'Disabled — full price per call.', 'prompt_caching_enabled',
           { dflt: true, info: 'Only applies to the Claude API provider. If scores look outdated after you edit the rubric, turn this off, run once, then turn it back on.' }),
         E('Scoring rubric', 'The instruction block every scoring call starts from.', 'scoring_rubric', { sub: 'keep placeholders like {job_description} as written; they are filled in when the prompt runs' }),

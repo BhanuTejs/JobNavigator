@@ -330,6 +330,8 @@ class Job(AccountScoped, Base):
     remote = Column(Boolean, nullable=True)
     salary_min = Column(Integer, nullable=True)
     salary_max = Column(Integer, nullable=True)
+    experience_min = Column(Integer, nullable=True)
+    experience_max = Column(Integer, nullable=True)
     salary_source = Column(String, nullable=True)  # posting | lca_estimate | unknown
     h1b_company_lca_count = Column(Integer, nullable=True)
     h1b_company_approval_rate = Column(Float, nullable=True)
@@ -477,6 +479,14 @@ for _col in Job.__table__.columns:
     if isinstance(_col.type, String):
         event.listen(getattr(Job, _col.name), "set", _make_job_field_sanitizer(), retval=True)
 del _col
+
+
+@event.listens_for(Job.description, "set")
+def _extract_job_experience(target, value, oldvalue, initiator):
+    # All current ingestion paths (including JobSpy) and description enrichment
+    # use ORM assignment. Loading a stored row does not fire this listener.
+    from backend.analyzer.experience_extractor import extract_experience
+    target.experience_min, target.experience_max = extract_experience(value)
 
 
 # ── Applications ─────────────────────────────────────────────────────────────
