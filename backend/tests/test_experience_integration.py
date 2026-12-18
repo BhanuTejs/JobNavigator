@@ -7,8 +7,6 @@ from backend.scripts.backfill_experience import backfill
 
 
 def test_jobspy_ingests_experience_for_kept_and_filtered_rows(test_db, monkeypatch):
-    import sys
-    from types import SimpleNamespace
     import pandas as pd
     from backend.models.db import Search
     from backend.scraper.sources import jobspy
@@ -26,7 +24,8 @@ def test_jobspy_ingests_experience_for_kept_and_filtered_rows(test_db, monkeypat
             ('Director', '6 years experience required'),
         ])
     ])
-    monkeypatch.setitem(sys.modules, 'jobspy', SimpleNamespace(scrape_jobs=lambda **kw: rows))
+    import jobspy as jobspy_package
+    monkeypatch.setattr(jobspy_package, 'scrape_jobs', lambda **kw: rows)
     monkeypatch.setattr(jobspy, '_apply_h1b_inline', lambda *a, **kw: None)
     monkeypatch.setattr(jobspy, '_employer_link', lambda *a: None)
     monkeypatch.setattr(jobspy, '_fill_linkedin_descriptions', lambda *a: 0)
