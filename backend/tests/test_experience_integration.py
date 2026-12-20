@@ -194,7 +194,13 @@ def test_experience_priority_filters(client, test_db):
         job = make_job(test_db, description=description, status="new")
         expected[priority].add(str(job.id))
 
-    for priority, ids in expected.items():
+    unknown_ids = {
+        str(j.id) for j in test_db.query(Job).all()
+        if j.experience_min is None
+    }
+
+    for priority, original_ids in expected.items():
+        ids = original_ids | unknown_ids
         params = {"experience_priority": priority}
 
         response = client.get("/api/jobs", params=params)
@@ -214,7 +220,32 @@ def test_experience_priority_filters(client, test_db):
         x["name"]: x["count"]
         for x in response.json()["experience_priorities"]
     }
-    assert counts == {"high": 3, "manual": 3, "low": 2}
+    assert counts == {"high": 4, "manual": 3, "low": 3}
+
+    for priority, original_ids in expected.items():
+        ids = original_ids - unknown_ids
+        params = {
+            "experience_priority": priority,
+            "include_unknown_experience": "false",
+        }
+        result = client.get("/api/jobs", params=params)
+        assert result.status_code == 200
+        assert result.json()["total"] == len(ids)
+        assert {str(j["id"]) for j in result.json()["jobs"]} == ids
+
+        stats = client.get("/api/stats", params=params)
+        assert stats.status_code == 200
+        assert stats.json()["total_jobs"] == len(ids)
+
+    response = client.get("/api/jobs/facets", params={
+        "include_unknown_experience": "false"
+    })
+    assert response.status_code == 200
+    counts = {
+        x["name"]: x["count"]
+        for x in response.json()["experience_priorities"]
+    }
+    assert counts == {"high": 3, "manual": 2, "low": 2}
 
     assert client.get(
         "/api/jobs",

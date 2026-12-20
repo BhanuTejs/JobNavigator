@@ -1213,10 +1213,9 @@ export default function V2JobFeed() {
               label={label}
               count={experiencePriorityCounts[priority]}
               onClick={() => setF({
-              experience_priority: priority,
+              experience_priority: filters.experience_priority === priority ? '' : priority,
               min_experience: '',
               max_experience: '',
-              include_unknown_experience: true,
               unknown_experience_only: false
             })} />
           ))}
@@ -1224,7 +1223,7 @@ export default function V2JobFeed() {
             <Input type="number" min={0} max={40} step={1} style={{ width: '50%', minWidth: 0 }} ariaLabel="Minimum required years" placeholder="Min years" value={filters.min_experience} onChange={(v) => setF(experienceThreshold(filters, 'min_experience', v))} />
             <Input type="number" min={0} max={40} step={1} style={{ width: '50%', minWidth: 0 }} ariaLabel="Maximum required years" placeholder="Max years" value={filters.max_experience} onChange={(v) => setF(experienceThreshold(filters, 'max_experience', v))} />
           </div>
-          <Check on={filters.include_unknown_experience} label="Include unknown / ambiguous" onClick={() => setF({ experience_priority: '', include_unknown_experience: !filters.include_unknown_experience })} />
+          <Check on={filters.include_unknown_experience} label="Include unknown / ambiguous" onClick={() => setF({ include_unknown_experience: !filters.include_unknown_experience, unknown_experience_only: false })} />
           <Check on={filters.unknown_experience_only} label="Unknown / ambiguous only" onClick={() => setF({ experience_priority: '', unknown_experience_only: !filters.unknown_experience_only })} />
           <Helper size="xs" style={{ marginTop: 8 }}>Filters use the minimum required years. Unknown stays available for review.</Helper>
         </Drop>

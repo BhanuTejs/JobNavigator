@@ -388,12 +388,16 @@ def _experience_filter(q, min_experience=None, max_experience=None,
                        experience_priority=None):
     if min_experience is not None and max_experience is not None and min_experience > max_experience:
         raise HTTPException(status_code=422, detail="Minimum experience exceeds maximum")
-    if experience_priority is not None:
-        q = q.filter(_experience_priority_clause(experience_priority))
+    priority_clause = (
+        _experience_priority_clause(experience_priority)
+        if experience_priority is not None else None
+    )
     if unknown_experience_only:
         return q.filter(Job.experience_min.is_(None))
     from sqlalchemy import and_
     clauses = [Job.experience_min.isnot(None)]
+    if priority_clause is not None:
+        clauses.append(priority_clause)
     if min_experience is not None:
         clauses.append(Job.experience_min >= min_experience)
     if max_experience is not None:
@@ -853,7 +857,11 @@ def job_facets(
         q = _apply_common_filters(
             db.query(func.count(Job.id)), **experience_kw
         )
-        q = q.filter(_experience_priority_clause(priority))
+        q = _experience_filter(
+            q,
+            include_unknown_experience=include_unknown_experience,
+            experience_priority=priority,
+        )
         experience_priorities.append({
             "name": priority,
             "count": int(q.scalar() or 0),
