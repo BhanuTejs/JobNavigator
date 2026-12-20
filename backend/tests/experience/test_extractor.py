@@ -56,3 +56,18 @@ def test_extract(text, expected):
 def test_gate(text, skipped):
     assert skip_automatic_scoring(text) is False
     assert skip_automatic_scoring(text, enabled=True) is skipped
+
+
+@pytest.mark.parametrize("text, expected, skipped", [
+    ("2-3 years experience required", (2, 3, "required"), False),
+    ("3 years experience preferred", (3, None, "preferred"), False),
+    ("2-3 years related experience, or the equivalent", (2, 3, "flexible"), False),
+    ("8 years experience required", (8, None, "required"), True),
+    ("8 years experience preferred", (8, None, "preferred"), False),
+    ("8 years experience or equivalent education", (8, None, "flexible"), False),
+    ("Senior Analyst", (None, None, "unknown"), False),
+])
+def test_classification(text, expected, skipped):
+    from backend.analyzer.experience_extractor import classify_experience
+    assert classify_experience(text) == expected
+    assert skip_automatic_scoring(text, enabled=True) is skipped

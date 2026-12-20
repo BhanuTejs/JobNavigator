@@ -112,7 +112,7 @@ const everyText = (min) => {
   return r ? `${part(h, 'hour')} ${part(r, 'minute')}` : part(h, 'hour')
 }
 
-const DEFAULTS = { status: ['new'], company: [], source: [], h1b_verdict: [], location: [], arrangement: [], link_kind: [], open_state: [], min_experience: '', max_experience: '', include_unknown_experience: true, unknown_experience_only: false, min_score: '', min_salary: '', max_salary: '' }
+const DEFAULTS = { status: ['new'], company: [], source: [], h1b_verdict: [], location: [], arrangement: [], link_kind: [], open_state: [], experience_priority: '', min_experience: '', max_experience: '', include_unknown_experience: true, unknown_experience_only: false, min_score: '', min_salary: '', max_salary: '' }
 
 // small dropdown shell (trigger pill + panel + backdrop). Flips to right-align
 // when the panel would overflow the viewport's right edge.
@@ -253,6 +253,7 @@ export default function V2JobFeed() {
 
   const [companyList, setCompanyList] = useState([])
   const [locationList, setLocationList] = useState([])   // [{key, name, count, level}] — coarse to fine
+  const [experiencePriorityCounts, setExperiencePriorityCounts] = useState({})
   const [arrangementCounts, setArrangementCounts] = useState({})
   const [sourceList, setSourceList] = useState([])
   const [sourceCounts, setSourceCounts] = useState({}); const [verdictCounts, setVerdictCounts] = useState({})
@@ -333,6 +334,7 @@ export default function V2JobFeed() {
     if (filters.link_kind.length) p.link_kind = linkKindParam(filters.link_kind)
     if (filters.open_state.length === 1) p.open_state = filters.open_state[0]   // both = no filter
     if (filters.min_score !== '') p.min_score = filters.min_score
+    if (filters.experience_priority) p.experience_priority = filters.experience_priority
     if (filters.min_experience !== '') p.min_experience = filters.min_experience
     if (filters.max_experience !== '') p.max_experience = filters.max_experience
     p.include_unknown_experience = filters.include_unknown_experience
@@ -363,6 +365,7 @@ export default function V2JobFeed() {
     setStatusCounts(Object.fromEntries(named(data.statuses).map((x) => [x.name, x.count])))
     setLinkKindCounts(Object.fromEntries(named(data.link_kinds).map((x) => [x.name, x.count])))
     setOpenCounts(Object.fromEntries(named(data.open_states).map((x) => [x.name, x.count])))
+    setExperiencePriorityCounts(Object.fromEntries(named(data.experience_priorities).map((x) => [x.name, x.count])))
     setFacetsOk(true)
     setScoreBands(Object.fromEntries(named(data.score_bands).map((x) => [x.name, x.count])))
   }).catch(() => { /* silent: the filter menus; the list itself shows its own error state */ }), [])
@@ -1100,7 +1103,7 @@ export default function V2JobFeed() {
   // T7-08: no job in any status under the other (default, empty) filters = never scraped into
   const neverScraped = facetsOk && !dSearch && !searchId
     && ['company', 'source', 'h1b_verdict', 'location', 'arrangement', 'link_kind', 'open_state'].every((k) => !(filters[k] || []).length)
-    && filters.min_experience === '' && filters.max_experience === '' && filters.include_unknown_experience && !filters.unknown_experience_only && filters.min_score === '' && !filters.min_salary && !filters.max_salary
+    && !filters.experience_priority && filters.min_experience === '' && filters.max_experience === '' && filters.include_unknown_experience && !filters.unknown_experience_only && filters.min_score === '' && !filters.min_salary && !filters.max_salary
     && Object.values(statusCounts).reduce((a, n) => a + (Number(n) || 0), 0) === 0
 
   return (
@@ -1199,14 +1202,30 @@ export default function V2JobFeed() {
         <Drop label={`Link${filters.link_kind.length ? ` · ${filters.link_kind.length}` : ''}`} active={filters.link_kind.length > 0} onClear={() => setF({ link_kind: [] })} open={menu === 'link'} onToggle={() => setMenu(menu === 'link' ? null : 'link')} width={196}>
           {LINK_KINDS.map((k) => <Check key={k.key} on={filters.link_kind.includes(k.key)} label={k.label} count={k.kinds.reduce((n, kind) => n + (linkKindCounts[kind] ?? 0), 0)} onClick={() => togF('link_kind', k.key)} />)}
         </Drop>
-        <Drop inset label="Experience" active={filters.min_experience !== '' || filters.max_experience !== '' || !filters.include_unknown_experience || filters.unknown_experience_only} onClear={() => setF({ min_experience: '', max_experience: '', include_unknown_experience: true, unknown_experience_only: false })} open={menu === 'experience'} onToggle={() => setMenu(menu === 'experience' ? null : 'experience')} width={288}>
-          {[[0, 2, '0–2 years · high priority'], [3, 3, '3 years · consider'], [4, 4, '4 years · manual review'], [5, 40, '5+ years']].map(([low, high, label]) => <MenuItem key={low} onClick={() => setF({ min_experience: String(low), max_experience: String(high), unknown_experience_only: false })}>{label}</MenuItem>)}
+        <Drop inset label="Experience" active={!!filters.experience_priority || filters.min_experience !== '' || filters.max_experience !== '' || !filters.include_unknown_experience || filters.unknown_experience_only} onClear={() => setF({ experience_priority: '', min_experience: '', max_experience: '', include_unknown_experience: true, unknown_experience_only: false })} open={menu === 'experience'} onToggle={() => setMenu(menu === 'experience' ? null : 'experience')} width={288}>
+          {[
+            ['high', '0–3 years · High priority'],
+            ['manual', 'Manual review'],
+            ['low', '5+ required · Low priority']
+          ].map(([priority, label]) => (
+            <Check key={priority}
+              on={filters.experience_priority === priority}
+              label={label}
+              count={experiencePriorityCounts[priority]}
+              onClick={() => setF({
+              experience_priority: priority,
+              min_experience: '',
+              max_experience: '',
+              include_unknown_experience: true,
+              unknown_experience_only: false
+            })} />
+          ))}
           <div style={{ display: 'flex', gap: 8, margin: '8px 0' }}>
             <Input type="number" min={0} max={40} step={1} style={{ width: '50%', minWidth: 0 }} ariaLabel="Minimum required years" placeholder="Min years" value={filters.min_experience} onChange={(v) => setF(experienceThreshold(filters, 'min_experience', v))} />
             <Input type="number" min={0} max={40} step={1} style={{ width: '50%', minWidth: 0 }} ariaLabel="Maximum required years" placeholder="Max years" value={filters.max_experience} onChange={(v) => setF(experienceThreshold(filters, 'max_experience', v))} />
           </div>
-          <Check on={filters.include_unknown_experience} label="Include unknown / ambiguous" onClick={() => setF({ include_unknown_experience: !filters.include_unknown_experience })} />
-          <Check on={filters.unknown_experience_only} label="Unknown / ambiguous only" onClick={() => setF({ unknown_experience_only: !filters.unknown_experience_only })} />
+          <Check on={filters.include_unknown_experience} label="Include unknown / ambiguous" onClick={() => setF({ experience_priority: '', include_unknown_experience: !filters.include_unknown_experience })} />
+          <Check on={filters.unknown_experience_only} label="Unknown / ambiguous only" onClick={() => setF({ experience_priority: '', unknown_experience_only: !filters.unknown_experience_only })} />
           <Helper size="xs" style={{ marginTop: 8 }}>Filters use the minimum required years. Unknown stays available for review.</Helper>
         </Drop>
         <Drop inset label={filters.min_score !== '' ? `Score ≥ ${filters.min_score}` : 'Score ≥'} active={filters.min_score !== ''} onClear={() => setF({ min_score: '' })} open={menu === 'score'} onToggle={() => setMenu(menu === 'score' ? null : 'score')} width={234}>
@@ -1333,7 +1352,7 @@ export default function V2JobFeed() {
               // ui: keep — the "Try again" link runs inline inside a 13px sentence; Link's 11.5/500 would break the run
               : loadError ? <div style={{ padding: 40, textAlign: 'center', color: 'var(--muted)', fontSize: 13 }}>Couldn't load jobs · <span onClick={fetchJobs} style={{ color: 'var(--accent)', cursor: 'pointer' }}>Try again</span></div>
               : jobs.length === 0 ? (
-                  (!filters.status.length && !filters.company.length && !filters.source.length && !filters.h1b_verdict.length && !filters.link_kind.length && filters.min_experience === '' && filters.max_experience === '' && filters.include_unknown_experience && !filters.unknown_experience_only && filters.min_score === '' && !filters.min_salary && !dSearch && !searchId)
+                  (!filters.status.length && !filters.company.length && !filters.source.length && !filters.h1b_verdict.length && !filters.link_kind.length && !filters.experience_priority && filters.min_experience === '' && filters.max_experience === '' && filters.include_unknown_experience && !filters.unknown_experience_only && filters.min_score === '' && !filters.min_salary && !dSearch && !searchId)
                     ? <div style={{ padding: '48px 40px', textAlign: 'center', color: 'var(--muted)', fontSize: 13, lineHeight: '20px' }}>   {/* first-run / nothing open */}
                         <Heading style={{ display: 'block', marginBottom: 6 }}>No open roles yet</Heading>
                         Jobs come from <a href="/searches" onClick={(e) => { e.preventDefault(); navigate('/searches') }}>Searches</a> and <a href="/companies" onClick={(e) => { e.preventDefault(); navigate('/companies') }}>Companies</a>. Activate one, or change the Status filter to include skipped and applied jobs.

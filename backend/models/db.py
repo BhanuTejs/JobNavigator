@@ -332,6 +332,7 @@ class Job(AccountScoped, Base):
     salary_max = Column(Integer, nullable=True)
     experience_min = Column(Integer, nullable=True)
     experience_max = Column(Integer, nullable=True)
+    experience_type = Column(String(16), nullable=True)
     salary_source = Column(String, nullable=True)  # posting | lca_estimate | unknown
     h1b_company_lca_count = Column(Integer, nullable=True)
     h1b_company_approval_rate = Column(Float, nullable=True)
@@ -485,8 +486,8 @@ del _col
 def _extract_job_experience(target, value, oldvalue, initiator):
     # All current ingestion paths (including JobSpy) and description enrichment
     # use ORM assignment. Loading a stored row does not fire this listener.
-    from backend.analyzer.experience_extractor import extract_experience
-    target.experience_min, target.experience_max = extract_experience(value)
+   from backend.analyzer.experience_extractor import classify_experience
+   target.experience_min, target.experience_max, target.experience_type = classify_experience(value)
 
 
 # ── Applications ─────────────────────────────────────────────────────────────

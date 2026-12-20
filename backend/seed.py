@@ -668,6 +668,7 @@ def run_migrations(db):
     migrations = [
         "ALTER TABLE jobs ADD COLUMN IF NOT EXISTS experience_min INTEGER",
         "ALTER TABLE jobs ADD COLUMN IF NOT EXISTS experience_max INTEGER",
+        "ALTER TABLE jobs ADD COLUMN IF NOT EXISTS experience_type VARCHAR(16)",
         "ALTER TABLE companies ADD COLUMN IF NOT EXISTS h1b_slug VARCHAR",
         "ALTER TABLE searches ADD COLUMN IF NOT EXISTS company_exclude JSONB DEFAULT '[]'",
         "ALTER TABLE searches ADD COLUMN IF NOT EXISTS max_pages INTEGER DEFAULT 50",

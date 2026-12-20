@@ -58,6 +58,12 @@ def test_is_levels_job(url, ok):
 @pytest.mark.asyncio
 async def test_description_fetch_reads_the_page_data_and_never_the_banner(monkeypatch):
     from backend.scraper.ats import _descriptions
+    monkeypatch.setattr(
+        "backend.scraper._shared.url_safety.socket.getaddrinfo",
+        lambda *args, **kwargs: [
+            (2, 1, 6, "", ("93.184.216.34", 443))
+        ],
+    )
 
     async def fetch(url):
         return {"description": DESC, "application_url": "https://jobs.lever.co/divergent/abc"}

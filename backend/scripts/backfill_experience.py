@@ -8,7 +8,7 @@ import argparse
 import json
 from collections import Counter
 
-from backend.analyzer.experience_extractor import extract_experience
+from backend.analyzer.experience_extractor import classify_experience
 
 
 def backfill(db, commit=False, batch_size=500):
@@ -18,7 +18,7 @@ def backfill(db, commit=False, batch_size=500):
     tally = Counter(scanned=0, changed=0, written=0, conflicts=0, unknown=0)
     cursor = None
     while True:
-        query = db.query(Job.id, Job.description, Job.experience_min, Job.experience_max).order_by(Job.id)
+        query = db.query(Job.id, Job.description, Job.experience_min, Job.experience_max, Job.experience_type).order_by(Job.id)
         if cursor is not None:
             query = query.filter(Job.id > cursor)
         rows = query.limit(batch_size).all()
@@ -26,9 +26,9 @@ def backfill(db, commit=False, batch_size=500):
             break
         for row in rows:
             tally['scanned'] += 1
-            low, high = extract_experience(row.description)
+            low, high, kind = classify_experience(row.description)
             tally['unknown'] += low is None
-            if (low, high) == (row.experience_min, row.experience_max):
+            if (low, high, kind) == (row.experience_min, row.experience_max, row.experience_type):
                 continue
             tally['changed'] += 1
             if commit:
@@ -36,7 +36,8 @@ def backfill(db, commit=False, batch_size=500):
                     Job.id == row.id, Job.description == row.description,
                     Job.experience_min == row.experience_min,
                     Job.experience_max == row.experience_max,
-                ).update({Job.experience_min: low, Job.experience_max: high}, synchronize_session=False)
+                    Job.experience_type == row.experience_type,
+                ).update({Job.experience_min: low, Job.experience_max: high, Job.experience_type: kind}, synchronize_session=False)
                 tally['written'] += updated
                 tally['conflicts'] += not updated
         cursor = rows[-1].id

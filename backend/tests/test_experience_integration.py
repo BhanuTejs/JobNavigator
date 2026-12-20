@@ -34,7 +34,8 @@ def test_jobspy_ingests_experience_for_kept_and_filtered_rows(test_db, monkeypat
     jobs = {job.title: job for job in test_db.query(Job).all()}
     assert set(jobs) == {'Engineer', 'Analyst', 'Director'}
     assert (jobs['Engineer'].experience_min, jobs['Engineer'].experience_max) == (2, 8)
-    assert jobs['Analyst'].experience_min is None
+    assert jobs['Analyst'].experience_min == 5
+    assert jobs['Analyst'].experience_type == 'preferred'
     assert jobs['Director'].experience_min == 6
     assert jobs['Director'].status == 'ignored'
 
@@ -45,7 +46,8 @@ def test_ingest_and_description_updates(test_db):
     assert (job.experience_min, job.experience_max) == (2, 5)
     job.description = '5 years experience preferred'
     test_db.commit()
-    assert (job.experience_min, job.experience_max) == (None, None)
+    assert (job.experience_min, job.experience_max) == (5, None)
+    assert job.experience_type == 'preferred'
     job.description = '3 years experience required'
     test_db.commit()
     test_db.refresh(job)
@@ -53,7 +55,7 @@ def test_ingest_and_description_updates(test_db):
 
 
 def test_filters_counts_and_stats(client, test_db):
-    for description in ['2-8 years experience', '3 years experience', '4 years experience', '5 years experience', 'Preferred: 9 years experience']:
+    for description in ['2-8 years experience', '3 years experience', '4 years experience', '5 years experience', 'Preferred: 9 years experience', 'Skills in SQL and reporting']:
         make_job(test_db, company='Experience Co', description=description, status='new')
     params = {'max_experience': 2}
     result = client.get('/api/jobs', params=params).json()
@@ -64,7 +66,7 @@ def test_filters_counts_and_stats(client, test_db):
     assert client.get('/api/jobs/companies/list', params={**params, 'counts': 'true'}).json()[0]['count'] == 1
     facets = client.get('/api/jobs/facets', params=params).json()
     assert sum(x['count'] for x in facets['statuses']) == 1
-    assert sum(x['count'] for x in facets['experience_bands']) == 5
+    assert sum(x['count'] for x in facets['experience_bands']) == 6
     assert client.get('/api/jobs/feed-stats', params=params).json()['unscored'] == 1
     assert len(client.get('/api/jobs/unscored-ids', params=params).json()['ids']) == 1
     assert client.get('/api/stats', params=params).json()['total_jobs'] == 1
@@ -82,6 +84,7 @@ def test_backfill_dry_run_repeat_and_correct_stale(test_db):
     job.experience_min = None
     job.experience_max = None
     optional.experience_min = 8
+    optional.experience_type = None
     test_db.commit()
     assert backfill(test_db, batch_size=1)['changed'] == 2
     test_db.expire_all()
@@ -90,7 +93,8 @@ def test_backfill_dry_run_repeat_and_correct_stale(test_db):
     assert backfill(test_db, commit=True, batch_size=1)['written'] == 2
     test_db.expire_all()
     assert (job.experience_min, job.experience_max) == (2, 5)
-    assert optional.experience_min is None
+    assert optional.experience_min == 8
+    assert optional.experience_type == 'preferred'
     assert backfill(test_db, commit=True)['written'] == 0
     assert test_db.query(Job).count() == 2
 
@@ -158,15 +162,61 @@ def test_backfill_does_not_overwrite_description_changed_since_read(test_db, mon
     job = make_job(test_db, description='5 years experience')
     job.experience_min = None
     test_db.commit()
-    original = script.extract_experience
+    original = script.classify_experience
     def changed_after_read(description):
         test_db.query(Job).filter(Job.id == job.id).update(
             {Job.description: '2 years experience'}, synchronize_session=False)
         return original(description)
-    monkeypatch.setattr(script, 'extract_experience', changed_after_read)
+    monkeypatch.setattr(script, 'classify_experience', changed_after_read)
     report = backfill(test_db, commit=True)
     assert report['conflicts'] == 1
     assert report['written'] == 0
     test_db.refresh(job)
     assert job.description == '2 years experience'
     assert job.experience_min is None
+
+
+def test_experience_priority_filters(client, test_db):
+    cases = [
+        ("2 years experience required", "high"),
+        ("3 years experience required", "high"),
+        ("4 years experience required", "manual"),
+        ("8 years experience preferred", "manual"),
+        ("2-3 years experience or equivalent experience", "high"),
+        ("Skills in SQL and reporting", "manual"),
+        ("5 years experience required", "low"),
+        ("8 years experience required", "low"),
+    ]
+
+    expected = {"high": set(), "manual": set(), "low": set()}
+
+    for description, priority in cases:
+        job = make_job(test_db, description=description, status="new")
+        expected[priority].add(str(job.id))
+
+    for priority, ids in expected.items():
+        params = {"experience_priority": priority}
+
+        response = client.get("/api/jobs", params=params)
+        assert response.status_code == 200
+        result = response.json()
+
+        assert result["total"] == len(ids)
+        assert {str(j["id"]) for j in result["jobs"]} == ids
+
+        stats = client.get("/api/stats", params=params)
+        assert stats.status_code == 200
+        assert stats.json()["total_jobs"] == len(ids)
+
+    response = client.get("/api/jobs/facets")
+    assert response.status_code == 200
+    counts = {
+        x["name"]: x["count"]
+        for x in response.json()["experience_priorities"]
+    }
+    assert counts == {"high": 3, "manual": 3, "low": 2}
+
+    assert client.get(
+        "/api/jobs",
+        params={"experience_priority": "invalid"}
+    ).status_code == 422

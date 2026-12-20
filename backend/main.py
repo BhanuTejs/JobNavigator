@@ -2138,6 +2138,7 @@ def get_stats(
     max_experience: Annotated[int | None, Query(ge=0, le=40)] = None,
     include_unknown_experience: bool = True,
     unknown_experience_only: bool = False,
+    experience_priority: str | None = None,
 ):
     """Aggregate counts: total jobs, new jobs, saved jobs, total applications, and application status breakdown."""
     from backend.models.db import Job, Application
@@ -2146,7 +2147,7 @@ def get_stats(
     try:
         from backend.api.routes_jobs import _experience_filter
         q = _experience_filter(db.query(Job), min_experience, max_experience,
-                               include_unknown_experience, unknown_experience_only)
+                               include_unknown_experience, unknown_experience_only, experience_priority)
         total_jobs = q.count()
         new_jobs = q.filter(Job.status == "new").count()
         saved_jobs = q.filter(Job.status == "saved").count()
@@ -2155,6 +2156,13 @@ def get_stats(
             band = ('unknown' if years is None else 'high_priority' if years <= 2 else
                     'consider' if years == 3 else 'manual_review' if years == 4 else 'five_plus')
             experience_counts[band] += count
+        from backend.api.routes_jobs import _experience_priority_clause
+        experience_priority_counts = {
+            priority: q.filter(
+                _experience_priority_clause(priority)
+            ).count()
+            for priority in ("high", "manual", "low")
+        }
         total_apps = db.query(Application).count()
 
         status_counts = {}
@@ -2162,6 +2170,7 @@ def get_stats(
             status_counts[status] = count
 
         return {
+            "experience_priority_counts": experience_priority_counts,
             "experience_counts": experience_counts,
             "total_jobs": total_jobs,
             "new_jobs": new_jobs,

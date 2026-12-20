@@ -72,9 +72,68 @@ def extract_experience(description):
 
 
 def apply_experience_to_job(job):
-    job.experience_min, job.experience_max = extract_experience(job.description)
+    job.experience_min, job.experience_max, job.experience_type = classify_experience(job.description)
 
 
 def skip_automatic_scoring(description, enabled=False, threshold=5):
     minimum, _ = extract_experience(description)
     return enabled and minimum is not None and minimum >= threshold
+
+
+def classify_experience(description):
+    """Extract experience for filtering, not scoring."""
+    low, high = extract_experience(description)
+
+    if low is not None:
+        return low, high, "required"
+
+    if not isinstance(description, str):
+        return None, None, "unknown"
+
+    text = html.unescape(description)
+    text = re.sub(r'<(script|style)\b[^>]*>.*?</\1>', '', text,
+                  flags=re.I | re.S)
+    text = re.sub(r'<[^>]+>', '\n', text)
+
+    preferred = set()
+    flexible = set()
+    optional_section = False
+
+    for line in re.split(r'[\n;]+', text):
+        line = line.strip(' \t•-*#_')
+
+        if _OPTIONAL_HEADING.fullmatch(line):
+            optional_section = True
+            continue
+
+        if _REQUIRED.search(line):
+            optional_section = False
+
+        matches = list(_PATTERN.finditer(line))
+        if len(matches) != 1:
+            continue
+
+        if re.search(
+            r'\b(?:our team|our company|we have|combined)\b',
+            line, re.I
+        ):
+            continue
+
+        match = matches[0]
+        low = _number(match[1])
+        high = _number(match[2]) if match[2] else None
+
+        if low > 40 or (high is not None and not low <= high <= 40):
+            continue
+
+        if re.search(r'\bor\s+(?:the\s+)?equivalent\b', line, re.I):
+            flexible.add((low, high))
+        elif optional_section or _OPTIONAL.search(line):
+            if not _ALTERNATIVE.search(line):
+                preferred.add((low, high))
+
+    if len(preferred | flexible) == 1:
+        low, high = next(iter(preferred | flexible))
+        return low, high, "flexible" if flexible else "preferred"
+
+    return None, None, "unknown"
