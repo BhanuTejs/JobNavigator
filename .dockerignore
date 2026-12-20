@@ -8,3 +8,8 @@ backups
 docs
 *.md
 !README.md
+
+# Exclude local development artifacts
+offline-codex/
+frontend/vite.experience-test.*.mjs
+frontend/dist/
