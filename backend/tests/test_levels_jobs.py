@@ -88,7 +88,7 @@ def test_scoring_skips_a_cached_levels_banner():
     other = SimpleNamespace(id=2, description=None, cached_page_text=BANNER,
                             url="https://example.com/careers/1", apply_url=None)
     assert _job_text_from_row(levels) is None
-    assert _job_text_from_row(other) == BANNER
+    assert _job_text_from_row(other) is None
 
 
 @pytest.mark.asyncio

@@ -1053,7 +1053,7 @@ async def _resolve_tailoring_jd(job, db=None) -> str:
             else:
                 _persist_job_description(job.id, fetched)
             return fetched
-    return job.cached_page_text or ""
+    return ""
 
 
 # Appended to the second attempt when the first reply carried no JSON: the model

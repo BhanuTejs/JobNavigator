@@ -264,17 +264,11 @@ def resolve_score_resume_names(db, job=None, cv_ids: list | None = None) -> list
 
 
 def _job_text_from_row(job) -> str | None:
-    """Job text already on the row (description, then cached page). No I/O, so
-    the caller's session is never held across a network call."""
-    description = getattr(job, "description", None)
-    if description and len(description.strip()) > 50:
-        return description.strip()
+    """Return the stored job description, not generic cached page text."""
+    description = (job.description or "").strip()
 
-    cached = getattr(job, "cached_page_text", None)
-    # a levels.fyi job page caches as a cookie banner: its text is in the page data (_levels_text)
-    if cached and len(cached.strip()) > 50 and not is_levels_job(job_link(job) or ""):
-        logger.info(f"Job {job.id}: using cached_page_text (no description)")
-        return cached.strip()
+    if len(description) > 50:
+        return description
 
     return None
 
@@ -308,35 +302,40 @@ async def _levels_text(job_id, url: str) -> str | None:
 
 
 async def _fetch_job_text(job_id, url: str) -> str | None:
-    """Cache the live page for a job that has no text, then read the result back.
-
-    Deliberately takes ids, not an ORM instance: it must be callable with no
-    session open, since `_cache_job_page` does an HTTP fetch and possibly a
-    Playwright render. Opens one short session at the end to read the result.
-    """
+    """Fetch the job description instead of generic cached page text."""
     if not url:
         return None
+
     if is_levels_job(url):
         return await _levels_text(job_id, url)
-    logger.info(f"Job {job_id}: no text available, fetching live page")
+
     try:
-        from backend.api.routes_applications import _cache_job_page
-        await _cache_job_page(str(job_id), url)
+        from backend.scraper.ats._descriptions import _fetch_job_description
+
+        text = await _fetch_job_description(url)
+        text = (text or "").strip()
+
+        if len(text) <= 50:
+            logger.warning(f"Job {job_id}: no usable description")
+            return None
+
     except Exception as e:
-        logger.warning(f"Job {job_id}: live page fetch failed: {e}")
+        logger.warning(f"Job {job_id}: description fetch failed: {e}")
         return None
 
     db = SessionLocal()
     try:
-        text = db.query(Job.cached_page_text).filter(Job.id == job_id).scalar()
+        job = db.query(Job).filter(Job.id == job_id).first()
+        if job is not None:
+            job.description = text
+            db.commit()
     except Exception as e:
-        logger.warning(f"Job {job_id}: could not read back cached page: {e}")
-        return None
+        db.rollback()
+        logger.warning(f"Job {job_id}: description save failed: {e}")
     finally:
         db.close()
-    if text and len(text.strip()) > 50:
-        return text.strip()
-    return None
+
+    return text
 
 
 async def _get_job_text(job: Job, db=None) -> str | None:

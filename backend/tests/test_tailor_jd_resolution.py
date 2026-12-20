@@ -45,7 +45,7 @@ def test_live_fetch_preferred_over_cached_and_persisted(monkeypatch):
     db.commit.assert_called_once()
 
 
-def test_cached_fallback_when_fetch_fails_not_persisted(monkeypatch):
+def test_fetch_failure_rejects_cached(monkeypatch):
     from backend.api.routes_resumes import _resolve_tailoring_jd
 
     async def fake_fetch(url):
@@ -55,12 +55,12 @@ def test_cached_fallback_when_fetch_fails_not_persisted(monkeypatch):
     job = _job(description="", url="https://x.com/j", cached="noisy cached page text")
     db = MagicMock()
     out = asyncio.run(_resolve_tailoring_jd(job, db))
-    assert out == "noisy cached page text"
+    assert out == ""
     assert job.description == ""  # noisy text must NOT be persisted as the description
     db.commit.assert_not_called()
 
 
-def test_no_url_skips_fetch_uses_cached(monkeypatch):
+def test_no_url_rejects_cached(monkeypatch):
     from backend.api.routes_resumes import _resolve_tailoring_jd
     calls = {"n": 0}
 
@@ -71,7 +71,7 @@ def test_no_url_skips_fetch_uses_cached(monkeypatch):
     monkeypatch.setattr("backend.scraper.ats._descriptions._fetch_job_description", fake_fetch)
     job = _job(description="", url=None, cached="cached only")
     out = asyncio.run(_resolve_tailoring_jd(job, MagicMock()))
-    assert out == "cached only"
+    assert out == ""
     assert calls["n"] == 0
 
 
